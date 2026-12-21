@@ -2,6 +2,16 @@
 
 **Wyłącznie do nauki. Nie przenoś programu na prawdziwą maszynę bez niezależnej weryfikacji.** Nazwy polskich klawiszy są moim tłumaczeniem. Składnia DIN i zachowanie konkretnej maszyny nie są potwierdzone dla 4110.
 
+## Pobierz aplikację
+
+| Wersja | Pobierz | Wymagania |
+| --- | --- | --- |
+| Android 1.2 | [Instalator APK](https://github.com/dominikmaslak11/trener-manualplus-4110-codex/releases/download/v1.2.2/Trener4110.apk) | Android 8.0 lub nowszy, ekran poziomy |
+| Linux 1.2.2 | [Pakiet DEB](https://github.com/dominikmaslak11/trener-manualplus-4110-codex/releases/download/v1.2.2/trener4110_1.2.2_all.deb) | Debian z GTK 3 i WebKitGTK 4.1 |
+| Wersja przenośna 1.2.2 | [ZIP z instrukcją i ćwiczeniami](https://github.com/dominikmaslak11/trener-manualplus-4110-codex/releases/download/v1.2.2/Trener4110-Linux.zip) lub [sam HTML](https://github.com/dominikmaslak11/trener-manualplus-4110-codex/releases/download/v1.2.2/Trener4110-Linux.html) | Aktualna przeglądarka, bez instalacji |
+
+[Wydanie na GitHubie](https://github.com/dominikmaslak11/trener-manualplus-4110-codex/releases/tag/v1.2.2) · [Sumy kontrolne SHA-256](release/v1.2.2/SHA256SUMS.txt)
+
 [Wybór tokarki](wyniki/wybor-tokarki.png) · [Widok 620 w 3D na ekranie 1440 × 900](wyniki/620-dell-1.2.2.png) · [Próby działania 1.2.2](wyniki/testy-1.2.2.txt) · [Sprawdzenie zapisu i wyłączenia](wyniki/testy-1.2.1.txt) · [Próby wersji 1.2](wyniki/testy-1.2.txt)
 
 ## Uruchomienie
