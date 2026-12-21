@@ -86,27 +86,43 @@ const specs = {
   contour: 'n',
   duplicate: 'n'
 };
+let machineId='4110', prefer3D=false, selected=false;
+const on620=()=>machineId==='620';
 function fresh() {
   return {
     programs: {1: {name: '', cycles: [], din: ''}},
     id: 1,
     db: {},
-    tools: M.tools(),
+    tools: on620()?Plus.tools(M.tools()):M.tools(),
     setup: M.defaults(),
     done: {},
     progress: {}
   };
 }
-let saveKey = 'trener4110.v1', D = fresh(), storage = true;
+let saveKey = 'trener4110.v1', D = fresh(), storage = true, other=null, unreadable=false;
 try {
-  D = JSON.parse(localStorage.getItem(saveKey)) || D
+  const saved=JSON.parse((window.trenerStore || localStorage).getItem(saveKey));
+  if (saved) {
+    const {lathe,second,solid,...old}=saved;
+    if (!old.programs?.[old.id] || !old.setup || !old.tools || !old.db || (second && !second.programs?.[second.id]))
+      throw Error('Błąd odczytu');
+    selected=lathe==='4110'||lathe==='620';
+    prefer3D=solid===true;
+    machineId=lathe==='620'&&second?'620':'4110';
+    D=on620()?second:old;
+    other=on620()?old:second;
+  }
 } catch {
-  storage = false
+  storage = false; unreadable=true
 }
 let homeData = D;
+function packed(data=homeData) {
+  return JSON.stringify({...(on620()?other:data),lathe:machineId,second:on620()?data:other,solid:prefer3D});
+}
 function persist() {
+  if(unreadable) return;
   try {
-    localStorage.setItem(saveKey, JSON.stringify(homeData))
+    (window.trenerStore || localStorage).setItem(saveKey, packed())
   } catch {
     storage = false
   }
@@ -139,7 +155,7 @@ function say(text, isError = false) {
 function btn(id, title, cls = '') {
   return '<button data-id="' + esc(id) + '" class="' + cls + '">' + title + '</button>'
 }
-function key(text, id, on = false) { return [text, id, on] }
+function key(text, id, on = false) { return [on620()?(soft620[id]||text):text, id, on] }
 function soft(...a) {
   keys = a;
   while (keys.length < 8) keys.push(null)
@@ -155,8 +171,11 @@ function row(id, code, title, more = '', sel = false) {
 }
 function scroll(s) { return '<div class="scroll">' + s + '</div>' }
 function plotPane(title, options = {}, small = 'Z →   X ↓   mm') {
-  paint = {m: model, ...options};
-  return pane(title, '<div class="plot"><canvas id="graph"></canvas></div>', small);
+  const canRotate=!options.geo && !options.detail && form?.kind!=='probe' && !['icp','insert','solution','task','tasks'].includes(view);
+  const solid=canRotate&&prefer3D&&form?.kind!=='probe'&&!(view==='sim'&&(cursor!=null||track>0));
+  paint = {m: model, ...options,solid};
+  return pane(title, '<div class="plot"><canvas id="graph"'+(solid?' class="rotate"':'')+'></canvas>'+
+    (canRotate?btn('solid',solid?'3D / 2D':'2D / 3D','viewMode'+(solid?' active':'')):'')+'</div>', small);
 }
 const menuItems = {
   home: {
@@ -251,7 +270,7 @@ function buttons(id, html) {
   }
 }
 function pad() {
-  buttons('pad',
+  if (!$('pad')._html) buttons('pad',
       [
         ['Menu', 'home'], ['Process', 'process'], ['Info', 'info'], ['CE', 'clear'], ...'789', ['⌫', 'del'],
         ...'456', ['↑', 'up'], ...'123', ['↓', 'down'], ['−', '-'], '0', ['.', '.'], ['Enter', 'enter'],
@@ -266,8 +285,8 @@ function pad() {
           .join(''));
   buttons('jog', ['X−', 'X+', 'Z−', 'Z+'].map((v, i) => btn('jog' + i, v, 'dark')).join('') + [.01, .1, 1,
     10].map(v => btn('step' + v, String(v).replace('.', ','), v === step ? 'selected' : '')).join(''));
-  $('slider').value = speed;
-  $('percent').textContent = speed + ' %';
+  if (+$('slider').value !== speed) $('slider').value = speed;
+  if ($('percent').textContent !== speed+' %') $('percent').textContent = speed+' %';
   buttons('machine',
       btn('store', 'Store  ↵', 'store') + btn('confirm', 'Zmiana T', pendingT ? 'orange' : 'dark') +
           btn('start', '▶  START', 'start') + btn('stop', '■  STOP', 'stop'));
@@ -282,17 +301,19 @@ function indicators() {
                                         ''))
               .join('') +
           btn('spin', spin ? '◉ M' + t.md : '○ M5', spin ? 'help' : ''));
-  $('dro').innerHTML = '<div><b><em>X</em>' + fmt(s.x) + '</b><b><em>Z</em>' + fmt(s.z) +
+  buttons('dro','<div><b id="droX"><em>X</em>' + fmt(s.x) + '</b><b id="droZ"><em>Z</em>' + fmt(s.z) +
       '</b></div><div><b><em>T</em>' + s.t + '</b><small>DX ' + fmt(t.dx) + '</small><small>DZ ' + fmt(t.dz) +
       '</small></div><div><span>Posuw <small>mm/obr</small></span><b><em>F</em>' + fmt(f) + '</b><small>' +
-      speed + ' % · ' + fmt(f * (v.kind === 'thread' ? 1 : speed / 100)) +
+      speed + ' % · ' + fmt(f * (v.kind === 'thread' || Plus.thread(v.kind) ? 1 : speed / 100)) +
       '</small></div><div><span>Wrzeciono <small>' + (css ? 'm/min' : 'obr/min') +
-      '</small></span><b><em>S</em>' + r + '</b><small>' +
-      (spin ? M.rpm(r, s.x, Math.min(v.limit || s.limit, s.limit), css) : 0) + ' obr/min</small></div>';
+      '</small></span><b><em>S</em>' + r + '</b><small id="droRpm">' +
+      (spin ? M.rpm(r, s.x, Math.min(v.limit || s.limit, s.limit), css) : 0) + ' obr/min</small></div>');
 }
 const tlist = () => Object.values(D.tools);
-function cycleName(c) { return names[c.kind] + (c.finish ? ' · na gotowo' : '') }
+function cycleName(c) { return names[c.kind] + (c.ext?' · rozsz.':'')+(c.inner?' · wewn.':'') + (c.finish ? ' · na gotowo' : '') }
 function describe(o, list = Object.keys(o)) {
+  if (Plus.has(o.kind)) return Plus.fields(o).filter(k=>G.exists(o[k])).map(k=>
+    (k==='f'&&Plus.thread(o.kind)?'F1':k.toUpperCase())+' '+o[k]).join('   ');
   return list.filter(k => labels[k] && G.exists(o[k]) && !(k === 'k' && typeof o.k === 'string'))
       .map(k => k.toUpperCase() + ' ' + o[k])
       .join('   ');
@@ -311,7 +332,7 @@ function listCycles() {
 }
 function drawForm() {
   let {kind: k, o, fields, at} = form, cy = !!o.kind, elem = !!o.k && !cy, icp = k.startsWith('icp'),
-                           canFinish = ['icp', 'icpF', 'icpG', 'long', 'face'].includes(k);
+                           canFinish = Plus.finish(k) || ['icp', 'icpF', 'icpG', 'long', 'face'].includes(k);
   let a = fields
               .map((n, i) => btn('field' + i,
                        (form.labels?.[n] || labels[n] || n) + '<b>' +
@@ -335,13 +356,13 @@ function drawForm() {
       plotICP() :
       k === 'tool' ?
       pane('Rodzaj ostrza',
-          data('<code>1   Nóż zewnętrzny\n2   Gwint\n3   Rowek\n4   Wiertło\n5   Wytaczak</code><p>' +
+          data('<code>1   Nóż zewnętrzny\n2   Gwint\n3   Rowek\n4   Wiertło\n5   Wytaczak' + (on620()?'\n6   Czołowy\n7   Gwint wewn.':'') + '</code><p>' +
               esc(o.name) + '</p>')) :
       plotPane(
           cy ? 'Podgląd przed cyklem' : 'Widok maszyny', {tip: G.pt(setup().z, setup().x / 2), tool: tool()});
   if (icp && D.db[o.n]) side = plotPane('Kontur ' + o.n, {geo: G.solve(D.db[o.n].items, D.db[o.n].rev)});
   let tech = cy && k !== 'blank' || k === 'tech';
-  soft(icp                ? key('Edytuj ICP', 'editContour') :
+  soft(Plus.thread(k) ? key('Wewnętrzny','internal',o.inner) : icp ? key('Edytuj ICP', 'editContour') :
           k === 'rapid'   ? key('Najazd T', 'c-change') :
           k === 'tool'    ? key('Opis', 'toolName') :
           k === 'measure' ? key('Przejmij X', 'takeX') :
@@ -358,13 +379,14 @@ function drawForm() {
           ['zone', 'changePos', 'measure'].includes(k) || fields.includes('x') && cy && k !== 'blank' ?
                                         key('Przejmij poz.', 'takePos') :
                                         null,
-      tech && fields.includes('s') ? key('S, F z T', 'getSF') : null,
-      tech && fields.includes('s') && k !== 'thread' ? key('Stałe obr.', 'css', o.css === 0) :
+      tech && fields.includes('s') && !Plus.thread(k) ? key('S, F z T', 'getSF') : null,
+      Plus.extended(k) ? key('Rozszerz.', 'extend',o.ext) :
+      tech && fields.includes('s') && k !== 'thread' && !Plus.thread(k) ? key('Stałe obr.', 'css', o.css === 0) :
           k === 'A'                                  ? key('Duży łuk', 'longArc', o.long) :
                                                        null,
       key(cy ? 'Koniec wpisu' : 'Zapisz', 'store'), key('Powrót', 'back'));
   return side +
-      pane(title + (o.finish ? ' · na gotowo' : ''),
+      pane(title + (o.ext?' · rozszerz.':'') + (o.finish ? ' · na gotowo' : ''),
           '<div class="fields">' + a + '</div><div class="hint">' + note + '</div>');
 }
 function plotICP() {
@@ -419,14 +441,14 @@ function draw() {
       soft(key('Wyłącz', 'shutdown'), key('Nauczenie', 'teach'), key('Edytuj DIN', 'din'),
           key('Lista T', 'tools'), key('Wrzeciono', 'spin', spin), key('Przebieg', 'run'),
           key('Zadania', 'tasks'), key('Nauka', 'learn'));
-      return plotPane(manual ? 'Widok maszyny' : 'Trzpień gwintowany', {
-        m: manual ? model : preview,
+      return plotPane(manual ? 'Widok maszyny' : (on620()?'Przecięcie osiowo':'Trzpień gwintowany'), {
+        m: manual ? model : on620()?preview620:preview,
         preview: !manual,
         zone: s.zone,
-        tip: manual ? G.pt(s.z, s.x / 2) : G.pt(-14, 12),
-        tool: manual ? tool() : D.tools[6]
+        tip: manual ? G.pt(s.z, s.x / 2) : on620()?G.pt(2, 12):G.pt(-14, 12),
+        tool: manual ? tool() : D.tools[on620()?16:6]
       },
-                 manual ? 'RĘCZNIE' : 'PRZYKŁAD  7.1') +
+                 manual ? 'RĘCZNIE' : on620()?'X ↓  Z →   ·   s. 284':'PRZYKŁAD  7.1') +
           nine('home');
     case 'menu':
       soft(null, null, null, null, null, null, null, key('Powrót', 'back'));
@@ -548,6 +570,11 @@ function commit() {
 function cycle(k, o) {
   let t = D.tools[{thread: 8, drill: 12, icpG: 10, groove: 10}[k] || setup().t], m = model;
   let blank = prog().cycles.find(v => v.kind === 'blank') || m;
+  if (on620() && Plus.has(k)) {
+    const obj={...Plus.initial(k,blank,D.tools,contourId),...copy(o||{})};
+    openForm(k,obj,Plus.fields(obj).join(' '),Plus.note(obj),Plus.labels(k));
+    return;
+  }
   let obj = {
     kind: k,
     t: t.t,
@@ -636,6 +663,7 @@ function saveElement(e) {
     cn().items = prev;
     throw Error(g.error)
   }
+  if (!lesson) window.trenerWorkshop?.forgetDraft(e.k);
   popForm();
   ci = j;
   editIndex = -1;
@@ -661,10 +689,10 @@ function saveElement(e) {
 function validateTool(t) {
   if (!Number.isInteger(t.t) || t.t < 1 || (!editingTool && D.tools[t.t]) || (editingTool && t.t !== targetT))
     throw Error('Podaj wolny numer T. Przy edycji numer jest stały.');
-  if (![1, 2, 3, 4, 5].includes(t.type) ||
+  if (!(on620()?[1,2,3,4,5,6,7]:[1,2,3,4,5]).includes(t.type) ||
       !(t.b > 0 && t.b < 180 && t.a > 0 && t.a < 180 && t.s > 0 && t.f > 0) || ![3, 4].includes(t.md))
     throw Error('Sprawdź typ, kąty, S, F i MD');
-  if ([3, 4].includes(t.type) && !(t.w > 0)) throw Error('Podaj szerokość albo średnicę');
+  if ([3, 4, 6].includes(t.type) && (!(t.w > 0) || t.type===6 && t.r>t.w/2)) throw Error('Podaj szerokość albo średnicę');
   M.blade(t);
 }
 function storeForm() {
@@ -673,6 +701,10 @@ function storeForm() {
   if (!o.kind && o.k) {
     saveElement(o);
     return
+  }
+  if (on620() && Plus.has(k)) {
+    Plus.validate(Plus.clean(o),D.tools[o.t],D.db);
+    view='review'; return;
   }
   if (o.kind) {
     if (form.fields.some(n => !['p', 'i', 'k', 'u'].includes(n) && !G.exists(o[n])))
@@ -728,6 +760,7 @@ function storeForm() {
       cursor = o.z;
       break;
   }
+  if (!lesson) window.trenerWorkshop?.forgetDraft(k);
   popForm();
 }
 function take(axis) {
@@ -755,13 +788,13 @@ function drawText() {
       din ? key('Przykład', 'demoDIN') : null, din ? key('Wstaw wiersz', 'newline') : null,
       din ? key('Grafika', 'dinSim') : null, din ? key('Segmenty', 'segments') : null, key('Zapisz', 'store'),
       key('Powrót', 'back'));
-  return pane(din ? 'C' + D.id + ' · DIN / ISO' : 'Zmień tekst',
+  return pane(din ? 'C' + D.id + (on620()?' · DIN PLUS':' · DIN / ISO') : 'Zmień tekst',
              '<textarea spellcheck="false" id="editor" inputmode="none">' + esc(str) +
                  '</textarea><div class="hint" id="hint">' +
                  (din ? 'G0 X Z · wpisz kod G, aby zobaczyć parametry' :
                         'Możesz używać klawiatury pulpitu.') +
                  '</div>',
-             din ? 'Ćwiczenie · niepotwierdzone dla 4110' : '') +
+             din ? (on620()?'Ćwiczenie · segmenty':'Ćwiczenie · niepotwierdzone dla 4110') : '') +
       pane('Klawiatura',
           '<div id="dinKeys" class="' + (din && segmentsMode ? 'segments' : '') + '">' +
               chars.map(k => btn('char' + k, k === ' ' ? '␣' : k)).join('') + '</div>',
@@ -806,6 +839,7 @@ function goHome() {
   pendingT = 0
 }
 function changeMode(id) {
+  window.trenerWorkshop?.saveDraft();
   if (id === 'home') {
     goHome();
     return
@@ -939,17 +973,26 @@ function cornerStep(d) {
   if (!a.length) throw Error('Brak kolejnego naroża');
   ci = a[(i + d + a.length) % a.length];
 }
+let frameRequest=null;
 function pause() {
   clearTimeout(timer);
+  if (frameRequest!==null) {
+    cancelAnimationFrame(frameRequest);
+    frameRequest=null;
+  }
   if (job) job.running = false;
   spin = false
 }
+function parseProgramDIN() {
+  const p=prog(), s=setup();
+  return DIN.parse(p.din,D.tools,p.initialT ? {...s,t:p.initialT} : s);
+}
 function startJob(source, automatic = true, from = 0) {
   pause();
-  let cycles = source === 'din' ? DIN.parse(prog().din, D.tools, setup()) : prog().cycles.slice();
+  let cycles = source === 'din' ? parseProgramDIN() : prog().cycles.slice();
   if (source === 'review') {
     cycles = cycles.slice(0, editing ? idx : cycles.length ? idx + 1 : 0);
-    cycles.push(form.o);
+    cycles.push(Plus.has(form.kind)?Plus.clean(form.o):form.o);
   }
   if (source === 'teach') cycles = cycles.slice(0, idx + 1);
   if (!cycles.length) throw Error('Brak cykli');
@@ -985,13 +1028,14 @@ function startJob(source, automatic = true, from = 0) {
 }
 function advance(all = false) {
   let j = job, s = setup();
+  j.halfStep=false;
   try {
     do {
       if (!j.moves.length) {
         if (j.i >= j.cycles.length) {
           j.done = true;
           pause();
-          say(j.res.at(-1) || 'Koniec programu. Dotknij przekroju, aby zmierzyć średnicę.', !!j.res.length);
+          say(j.res.at(-1) || (prefer3D?'Koniec programu. Użyj Pomiar Z, żeby wrócić do przekroju 2D.':'Koniec programu. Dotknij przekroju, aby zmierzyć średnicę.'), !!j.res.length);
           break
         }
         let c = j.current = j.cycles[j.i], t = c.t || s.t;
@@ -1025,8 +1069,14 @@ function advance(all = false) {
       }
       if (!all && !j.auto && !block && mv.type === 'cut' && mv.path.length >= 2) {
         // Podziel przejazd na odcinki tylko do animacji. Każdy odcinek skrawa model.
-        let path = mv.path, first = path[0], last = path.at(-1), n = path.length;
+        let path = mv.path, first = path.at(0), last = path.at(-1), n = path.length;
         let amt = Math.max(.6, Math.min(7, (j.current.f || s.f) * 12));
+        // Jeżeli ekran nadąża, pokaż również środek prostego przejazdu.
+        if (j.smooth && n===2 && (first.z===last.z||first.r===last.r)
+            && G.dist(first,last)>amt*.5) {
+          amt*=.5;
+          j.halfStep=true;
+        }
         if (n === 2 && G.dist(first, last) > amt) {
           let mid = G.add(first, G.unit(G.sub(last, first)), amt);
           mv.path = [mid, last];
@@ -1034,7 +1084,13 @@ function advance(all = false) {
           j.moves.unshift(mv);
         } else if (n > 2) {
           let cut = 1;
-          while (cut < n - 1 && G.dist(first, path[cut]) < amt) cut++;
+          if (path.radii) {
+            while (cut < n-1) {
+              const dz=(path.start+cut*path.step)*M.H-first.z, dr=path.radii[cut]-first.r;
+              if (dz*dz+dr*dr>=amt*amt-1e-12 && Math.hypot(dz,dr)>=amt) break;
+              cut++;
+            }
+          } else while (cut < n - 1 && G.dist(first, path.at(cut)) < amt) cut++;
           if (cut < n - 1) {
             mv.path = path.slice(cut);
             mv = {...mv, path: path.slice(0, cut + 1), profile: false, residue: null};
@@ -1082,16 +1138,46 @@ function play() {
   job.wait = false;
   job.running = true;
   spin = true;
-  let tick = () => {
-    if (!job?.running || view !== 'sim') return;
+  const activeJob=job;
+  const tick = (first=false) => {
+    if (job!==activeJob || !job.running || view !== 'sim') return;
+    const start=Date.now(), cycle=job.i, previous=msg;
     advance();
     if (block) pause();
-    render();
-    if (job.running)
-      timer =
-          setTimeout(tick, job.current?.kind === 'thread' ? 170 : Math.max(30, 6500 / Math.max(5, speed)));
+    // Pierwszą klatkę rysuje act() razem z reakcją na START.
+    if (!first && (!job.running || cycle!==job.i || previous!==msg || !renderMotion())) render();
+    if (!job.running) return;
+    const period=6500/Math.max(5,speed);
+    if (!first && $('pcBar') && typeof requestAnimationFrame==='function') {
+      const elapsed=start-job.frameStart;
+      job.smooth=elapsed<period*(job.halfStep ? .85 : 1.35) && Date.now()-start<period*.45;
+    }
+    job.frameStart=start;
+    const duration=job.current?.kind==='thread'||Plus.thread(job.current?.kind)?170:period*(job.halfStep ? .5 : 1);
+    const delay=Math.max(0,duration-(Date.now()-start));
+    if (typeof requestAnimationFrame!=='function') {
+      timer=setTimeout(()=>tick(),delay);
+    } else {
+      const schedule=()=>{frameRequest=requestAnimationFrame(()=>{frameRequest=null;tick()})};
+      if (delay<10) schedule();
+      else timer=setTimeout(schedule,delay-9);
+    }
   };
-  tick();
+  tick(true);
+}
+// W obrębie przejazdu zmieniają się tylko odczyty i grafika.
+function renderMotion() {
+  if (paint?.m!==model || !paint.live || !$('droX')?.lastChild || !$('graph')) return false;
+  const s=setup(), c=job.current;
+  const rpm=M.rpm(c.s??s.s,s.x,Math.min(c.limit||s.limit,s.limit),c.css??s.css);
+  paint.tip=job.pos;
+  xy=plot($('graph'),paint);
+  const x=$('droX').lastChild,z=$('droZ').lastChild,r=$('droRpm'),X=fmt(s.x),Z=fmt(s.z);
+  if(x.nodeValue!==X) x.nodeValue=X;
+  if(z.nodeValue!==Z) z.nodeValue=Z;
+  if(r.textContent!==rpm+' obr/min') r.textContent=rpm+' obr/min';
+  $('dro')._html=null;
+  return true;
 }
 function drawSim() {
   let j = job, c = j.current || {};
@@ -1101,6 +1187,7 @@ function drawSim() {
   return plotPane((j.auto ? 'Grafika' : 'Przebieg') + ' · ' + ['Obróbka', 'Tory', 'Ślad ostrza'][track], {
     zone: setup().zone,
     tip: j.pos,
+    live: j.running,
     tool: tool(),
     paths: track ? j.paths : [],
     track: track === 2,
@@ -1232,7 +1319,7 @@ function handle(id) {
       return
     }
     if (id === 'checkDIN') {
-      let a = DIN.parse(prog().din, D.tools, s);
+      let a = parseProgramDIN();
       say('Poprawny zapis · ' + a.length + ' bloków wykonawczych');
       return
     }
@@ -1393,6 +1480,9 @@ function handle(id) {
     return;
   }
   switch (id) {
+    case 'resumeDraft':
+      window.trenerWorkshop?.resume();
+      break;
     case 'shutdown':
       view = 'shutdown';
       break;
@@ -1448,9 +1538,10 @@ function handle(id) {
       break
     }
     case 'saveCycle': {
-      let o = form.o, a = prog().cycles;
+      let o = Plus.has(form.kind)?Plus.clean(form.o):form.o, a = prog().cycles;
       if (!editing) idx = a.length ? idx + 1 : 0;
       a.splice(idx, +editing, copy(o));
+      if (!lesson) window.trenerWorkshop?.forgetDraft(o.kind);
       if (o.kind === 'blank') {
         model = M.stock(o);
         manual = true
@@ -1466,7 +1557,21 @@ function handle(id) {
     case 'asLong':
       form.kind = form.o.kind = 'icp';
       break;
+    case 'internal':
+      form.o.inner=!form.o.inner;
+      form.o.t=form.o.inner?20:8;
+      if (form.o.u!=null) form.o.u=-form.o.u;
+      break;
+    case 'extend':
     case 'finish':
+      if (Plus.has(form.kind)) {
+        const name=id==='extend'?'ext':'finish';
+        form.o[name]=!form.o[name];
+        form.fields=Plus.fields(form.o);
+        form.note=Plus.note(form.o);
+        form.at=0;
+        break;
+      }
       form.o.finish = !form.o.finish;
       form.fields = (form.o.finish ? specs[form.kind].split(' ').filter(k => !['p', 'i', 'k'].includes(k)) :
                                      specs[form.kind].split(' '));
@@ -1664,31 +1769,50 @@ function handle(id) {
       trainingAction(id);
   }
 }
+// Zachowaj ostatni pulpit z gotowymi ikonami i płótnem między zmianami trybu.
+let homePane=null;
+function updateWork(html) {
+  const work=$('work');
+  if (work._html===html) return;
+  if (work._home && work.children?.length) homePane={html:work._html,nodes:[...work.children]};
+  work._home=view==='home'&&!off;
+  const split=html.indexOf('</section><section')+10;
+  if (work._home && homePane?.html===html) {
+    work.replaceChildren(...homePane.nodes);
+    work._html=html;
+    homePane=null;
+  } else if (split>9 && work.lastElementChild && work._left===html.slice(0,split)
+             && work.children.length===2) {
+    work.lastElementChild.outerHTML=html.slice(split);
+    work._html=html;
+  } else buttons('work',html);
+  work._left=split>9?html.slice(0,split):null;
+}
 function render() {
   let previous = $('editor'),
       selection = previous ? [previous.selectionStart, previous.selectionEnd, previous.scrollTop] : null;
   document.querySelectorAll('.lit').forEach(el => el.classList.remove('lit'));
   indicators();
   pad();
-  $('work').innerHTML = draw();
+  updateWork(draw());
   buttons('soft',
       keys.map((v, i) => btn(v ? v[1] : 'na', '<small>F' + (i + 1) + '</small>' + (v ? v[0] : ''),
                    'soft' + (v?.[2] ? ' on' : '') + (!v ? ' off' : '')))
           .join(''));
-  $('status').className = warn ? 'warn' : '';
+  if ($('status').className!==(warn?'warn':'')) $('status').className=warn?'warn':'';
   let general = {
     home: 'Wybierz funkcję z menu lub klawisz pod ekranem.',
-    sim: job?.res?.at(-1) || 'Dotknij detalu, aby zmierzyć. Strzałki przesuwają widok.',
+    sim: job?.res?.at(-1) || (paint?.solid?'Obracaj palcem lub myszą. Pomiar Z wraca do 2D.':'Dotknij detalu, aby zmierzyć. Strzałki przesuwają widok.'),
     form: 'Enter · następne pole     Store · koniec wpisu',
     icp: 'Żółty znacznik wskazuje koniec konturu.',
     insert: 'Wybierz kierunek klawiszem 1–9. Pod 5 znajdziesz formy.',
     teach: 'Program C' + D.id + ' · zaznacz cykl lub dodaj nowy.',
     run: 'START · od zaznaczonego cyklu. Grafika · cały program.'
   };
-  $('status').innerHTML =
+  buttons('status',
       esc(!storage ? 'Brak zapisu lokalnego' :
                      msg || general[view] || 'Menu · ekran główny     Info · komunikaty') +
-      '<span>' + (sLabel()) + '</span>';
+      '<span>' + (sLabel()) + '</span>');
   let ed = $('editor');
   if (ed) {
     let a = selection || [ed.value.length, ed.value.length, 0];
@@ -1701,7 +1825,7 @@ function render() {
   if (paint) {
     xy = plot($('graph'), paint);
     $('graph').onclick = e => {
-      if (view === 'sim') {
+      if (view === 'sim'&&!paint.solid) {
         let el = $('graph');
         cursor = +xy(
             (e.clientX - el.getBoundingClientRect().left) * el.clientWidth / el.getBoundingClientRect().width)
@@ -1718,16 +1842,44 @@ function render() {
 function sLabel() { return (safetyLabel()) + '   ·   C' + D.id }
 function safetyLabel() { return setup().zone == null ? 'Z AUTO' : 'Z ' + setup().zone }
 function act(id) {
+  if (window.trenerWorkshop?.busy) return;
+  if (id==='solid'&&paint) {
+    prefer3D=!paint.solid;
+    if(prefer3D){cursor=null;track=0}
+    say(prefer3D?'Przeciągnij detal, aby obrócić. Pomiar Z wraca do 2D.':'Przekrój 2D');
+    persist();render();return;
+  }
+  if (id==='switchLathe') {
+    pause();
+    $('selector').showModal();
+    return;
+  }
+  if ($('selector')?.open) return;
+  if (id==='files' && view==='home' && !lesson) { Files.open(); return }
   if (!id) return;
   let e = lesson?.steps[lesson.at];
   if (/^F[1-8]$/.test(id)) id = keys[+id[1] - 1]?.[1] || 'na';
   if (grid[id]) id = grid[id][1];
+  if (id==='shutdown' && !lesson && view==='home' && window.trenerWorkshop) {
+    window.trenerWorkshop.saveAndAsk();
+    return;
+  }
   if (e && id !== 'exitLesson' && id !== 'stop') {
     if (id === 'show') id = e.id;
     if (id !== e.id) {
       say('Wybierz podświetlony klawisz. Możesz użyć „Pokaż mi”.');
       render();
       return
+    }
+  }
+  // Do Enter/Store zmienia się wyłącznie bufor, bez zmian danych programu.
+  if (!lesson && !msg && view==='form' && (/^[0-9.\-]$/.test(id)||id==='del'||id==='clear')) {
+    const field=document.querySelector('.fields .sel b');
+    if (field) {
+      handle(id);
+      field.textContent=buffer;
+      $('work')._html=null;
+      return;
     }
   }
   say('');
@@ -1749,7 +1901,22 @@ function act(id) {
   render();
 }
 function fit() {
-  let k = Math.min(innerWidth / 1096, innerHeight / 686);
+  const bar = $('pcBar')?.offsetHeight || 0;
+  let k = Math.min(innerWidth / 1096, (innerHeight - bar) / 686);
+  if (bar && k > 0) {
+    const panel=$('panel'), width=Math.min(1400,Math.max(1096,Math.floor(innerWidth/k)));
+    panel.style.width=width+'px';
+    if ('zoom' in panel.style && k>=1) {
+      panel.style.zoom=String(k);
+      panel.style.left=(innerWidth/k-width)/2+'px';
+      panel.style.top=((innerHeight+bar)/k-686)/2+'px';
+      panel.style.transform='none';
+      return;
+    }
+    panel.style.zoom='';
+    panel.style.left='50%';
+    panel.style.top=(innerHeight+bar)/2+'px';
+  }
   $('panel').style.transform = 'translate(-50%,-50%) scale(' + k + ')'
 }
 window.addEventListener('resize', fit);
@@ -1759,6 +1926,7 @@ document.addEventListener('click', e => {
 });
 $('slider').oninput = e => act('speed' + e.target.value);
 document.addEventListener('keydown', e => {
+  if ($('files')?.open || $('selector')?.open) return;
   if (e.target.tagName === 'TEXTAREA' && !/^F[1-8]$/.test(e.key) && e.key !== 'Escape') return;
   let id = ({
     ArrowUp: 'up',
@@ -1780,5 +1948,3 @@ document.addEventListener('keydown', e => {
     act(id)
   }
 });
-fit();
-render();

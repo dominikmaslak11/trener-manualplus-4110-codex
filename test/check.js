@@ -166,4 +166,37 @@ test('Plan i obróbka wewnętrzna po wierceniu', () => {
   near(M.measure(m, -5).i, 14);
   near(M.measure(m, -12).i, 10);
 });
+test('Pamięć ostrza uwzględnia zmianę kąta, szerokości i promienia', () => {
+  const t = M.tools()[10];
+  const before = M.blade(t);
+  assert.equal(M.blade(t), before);
+  t.w += 1;
+  assert.equal(M.blade(t).length, before.length + M.ix(1));
+  t.r = .35;
+  near(M.blade(t)[0], .35);
+  t.type = 1;
+  const edge = M.blade(t);
+  t.b = 55;
+  assert(edge.at(-1) !== M.blade(t).at(-1));
+});
+test('Tor profilu i jego fragmenty dają taki sam przekrój jak jawne punkty', () => {
+  const tool = M.tools()[6], setup = M.defaults(), s = {x: 40, l: 26, k: 1, b: 5};
+  for (const forward of [false, true]) {
+    const path = [G.pt(-8, 15), G.pt(-6, 14), G.pt(0, 14)];
+    if (!forward) path.reverse();
+    const moves = M.plan(M.stock(s), {kind:'icp', x:42, z:3, path, finish:1}, tool, {}, setup);
+    const mv = moves.find(v => v.profile), points = [...mv.path];
+    const split = Math.floor(points.length / 2);
+    assert.equal(points[0].z < points.at(-1).z, forward);
+    assert.equal(mv.path.slice(split).radii.buffer, mv.path.radii.buffer);
+    for (const dz of [0, .00025, -.1]) {
+      tool.dz = dz;
+      const full = M.stock(s), parts = M.stock(s);
+      M.execute(full, {...mv, path:points}, tool, setup);
+      M.execute(parts, {...mv, path:mv.path.slice(0, split + 1)}, tool, setup);
+      M.execute(parts, {...mv, path:mv.path.slice(split)}, tool, setup);
+      assert(full.out.every((r, i) => r === parts.out[i]));
+    }
+  }
+});
 console.log('Testy zakończone · ' + passed);

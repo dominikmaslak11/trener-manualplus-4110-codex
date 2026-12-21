@@ -3,6 +3,7 @@
 // Plik jest dołączany wyłącznie do oddzielnego pakietu z końcówką .test.
 window.onerror = (msg, url, line) => console.error('BŁĄD ' + msg + ' ' + url + ' ' + line);
 async function testUI() {
+  if ($('selector').open) document.querySelector('[data-lathe="4110"]').click();
   console.log('START ' + innerWidth + 'x' + innerHeight);
   let issues = new Set(),
     runs = 0;

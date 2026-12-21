@@ -12,7 +12,7 @@ export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$TMPDIR -Duser.home=$TMPDIR -XX:-UseP
 out=Trener4110.apk
 w=$(mktemp -d "$TMPDIR/apk.XXXXXX")
 mkdir -p "$w"/{classes,assets}
-cp index.html panel.css geometry.js machine.js examples.js din.js grading.js drawing.js training.js panel.js "$w/assets/"
+cp index.html panel.css solid.js plus.js profiles.js geometry.js machine.js examples.js din.js grading.js drawing.js training.js exchange.js panel.js files.js "$w/assets/"
 cp android/AndroidManifest.xml "$w/"
 if [ "${1:-}" = test ]; then
   out=.work/test.apk
@@ -20,7 +20,7 @@ if [ "${1:-}" = test ]; then
   cp test/ui.js "$w/assets"
   sed -i 's|</body>|<script src="ui.js"></script></body>|' "$w/assets/index.html"
 fi
-javac -source 8 -target 8 -bootclasspath "$jar" -d "$w/classes" android/Main.java
+javac --release 8 -classpath "$jar" -d "$w/classes" android/Main.java
 d8 --min-api 26 --lib "$jar" --output "$w" "$w"/classes/pl/trener/tokarka4110/*.class
 aapt package -f -M "$w/AndroidManifest.xml" -S android/res -A "$w/assets" -I "$jar" -F "$w/base.apk"
 (cd "$w" && zip -q base.apk classes.dex)

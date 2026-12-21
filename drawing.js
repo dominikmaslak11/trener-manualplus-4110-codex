@@ -39,12 +39,19 @@ function symbol(id) {
       '</svg>';
 }
 function plot(canvas, opt) {
+  if(opt.solid) return Solid.draw(canvas,opt);
   let ctx = canvas.getContext('2d'), w = canvas.clientWidth, h = canvas.clientHeight,
       scale = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = w * scale;
-  canvas.height = h * scale;
-  ctx.scale(scale, scale);
   const {m, geo, paths = [], tip, tool, detail, zoom = 1, dy = 0, dx = 0, cursor, sel} = opt;
+  if (!w||!h) return;
+  const key=geo||paths.length ? null : [w,h,scale,m.revision,tip?.z,tip?.r,tool?.type,tool?.w,
+    tool?.r,tool?.a,tool?.b,opt.preview,opt.zone,zoom,dx,dy,cursor].join('/');
+  if (key && canvas._plot?.m===m && canvas._plot.key===key) return canvas._plot.xy;
+  canvas._solid=null;
+  if (canvas.width!==Math.floor(w*scale)) canvas.width=w*scale;
+  if (canvas.height!==Math.floor(h*scale)) canvas.height=h*scale;
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.clearRect(0,0,w,h);
   const profile = geo ? Geo.points(geo.segments, .003) : [];
   let half = !!geo, rz = m.x / 2, len = m.l, far = m.k;
   if (half) {
@@ -90,12 +97,14 @@ function plot(canvas, opt) {
   }
   function drawPath(path, color, width, dash = []) {
     ctx.beginPath();
-    let last = null;
-    for (let p of path) {
-      if (!last || Math.abs(last.r - p.r) * k > .32 || Math.abs(last.z - p.z) * k > .32 ||
-          p === path.at(-1)) {
-        ctx.lineTo(...P(p.z, p.r));
-        last = p;
+    let lastR = Infinity, lastZ = Infinity;
+    for (let i = 0; i < path.length; i++) {
+      const r = path.radii ? path.radii[i] : path[i].r;
+      const z = path.radii ? (path.start + path.step * i) * Lathe.H : path[i].z;
+      if (Math.abs(lastR - r) * k > .32 || Math.abs(lastZ - z) * k > .32 || i === path.length - 1) {
+        ctx.lineTo(...P(z, r));
+        lastZ = z;
+        lastR = r;
       }
     }
     ctx.lineWidth = width;
@@ -121,18 +130,37 @@ function plot(canvas, opt) {
       }
     if (last >= 0) {
       while (last + 1 < m.n && m.out[last + 1] > m.inside[last + 1] && last < hi) last++;
+      // Jedna linia dla poziomej powierzchni. Zachowaj oba końce każdego uskoku.
+      function edge(arr,start,stop,increment,dir) {
+        let old=NaN,previous=start;
+        for(let j=start;increment>0?j<stop:j>stop;j+=increment) {
+          const r=arr[j];
+          if (r!==old) {
+            if (j!==start && previous!==j-increment)
+              ctx.lineTo(X((j-increment+m.lo)*Lathe.H),Y(dir*old));
+            ctx.lineTo(X((j+m.lo)*Lathe.H),Y(dir*r));
+            previous=j;
+            old=r;
+          }
+        }
+        ctx.lineTo(X((stop+m.lo)*Lathe.H),Y(dir*arr[stop]));
+      }
       for (let d of [1, -1]) {
         ctx.beginPath();
-        for (let j = first; j < last; j += gap) ctx.lineTo(...P((j + m.lo) * Lathe.H, d * m.out[j]));
-        ctx.lineTo(...P((last + m.lo) * Lathe.H, d * m.out[last]));
-        for (let j = last; j >= first; j -= gap) ctx.lineTo(...P((j + m.lo) * Lathe.H, d * m.inside[j]));
-        ctx.lineTo(...P((first + m.lo) * Lathe.H, d * m.inside[first]));
+        edge(m.out,first,last,gap,d);
+        edge(m.inside,last,first,-gap,d);
         ctx.closePath();
         ctx.fillStyle = grad;
         ctx.fill();
         ctx.strokeStyle = '#d3e6ee';
         ctx.lineWidth = 1;
         ctx.stroke();
+      }
+    }
+    if(m.slots?.length) {
+      ctx.fillStyle='#101e2a';
+      for(const s of m.slots) for(const d of [1,-1]) {
+        ctx.fillRect(X(s.z),Y(d*s.lo),X(m.k)-X(s.z)+1,d*(s.hi-s.lo)*k);
       }
     }
     let jaw = X(m.chuck), base = X(m.k - m.l);
@@ -166,6 +194,22 @@ function plot(canvas, opt) {
       ctx.fillRect(X(p.z) - 4, Y(p.r) - 4, 8, 8);
       if (detail) {
         drawDimensions(ctx, geo, X, Y, w, h, line, label);
+        const item=opt.drawing;
+        if (item?.b!=null) {
+          const t=item.thread;
+          if (t) {
+            line(P(t.z2,t.x/2-.61343*t.f),P(0,t.x/2-.61343*t.f),'#ff915f',2,[5,3]);
+            label('M'+t.x+' × '+t.f+'   Z'+t.z2,w-10,17,'#ffb48c','right');
+          }
+          for (const edge of geo.segments) if (edge.c) {
+            const mid=Geo.at(edge,.5);
+            label('R'+ +edge.R.toFixed(3),X(mid.z),17,'#ffda51');
+            line([X(mid.z),22],P(mid.z,mid.r),'#ffda51',1,[3,4]);
+          }
+          line([X(-item.l),h-15],[X(0),h-15],'#a2ebf5');
+          for (const z of [-item.l,0]) line([X(z),h-20],[X(z),h-10],'#a2ebf5');
+          label('L '+item.l+' mm',w/2,h-21,'#a2ebf5');
+        }
       }
     }
   }
@@ -187,7 +231,12 @@ function plot(canvas, opt) {
   if (tip && tool) {
     ctx.save();
     ctx.translate(...P(tip.z, tip.r));
-    if (tool.type === 5) ctx.scale(1, -1);
+    if (tool.type === 5 || tool.type === 7) ctx.scale(1, -1);
+    if(tool.type===6) {
+      ctx.fillStyle='#637c8e'; ctx.fillRect(0,0,k*17,k*tool.w);
+      ctx.fillStyle='#ffc947'; ctx.fillRect(0,0,k*4,k*tool.w);
+      ctx.restore();
+    } else {
     let u = opt.preview ? 5 : k, W = tool.type === 3 ? tool.w : 8;
     ctx.fillStyle = '#687d8b';
     ctx.fillRect(u * 2, u * 3, Math.max(3, u * W), u * 14);
@@ -208,16 +257,20 @@ function plot(canvas, opt) {
     ctx.fill();
     ctx.restore();
   }
+  }
   if (cursor != null) {
     let v = Lathe.measure(m, cursor);
     line([X(cursor), 20], [X(cursor), h], '#ffda51', 2);
+    if(v.sections?.length>1) label('Materiał Ø '+v.sections.map(([a,b])=>(2*a).toFixed(2)+'–'+(2*b).toFixed(2)).join('  /  '),12,h-31,'#ffda51','left',14);
     label('Z ' + cursor.toFixed(3) + '  Ø ' + v.x.toFixed(3) + '  otw. ' + v.i.toFixed(3), 12, h - 10,
         '#ffda51', 'left', 15);
   }
   if (opt.preview) {
     label('Ø' + m.x + ' × ' + m.l + '   /   mm', 12, h - 7, '#b3cbd6', 'left', 13);
   }
-  return x => (x - cx) / k;
+  const xy=x=>(x-cx)/k;
+  canvas._plot={m,key,xy};
+  return xy;
 }
 function drawDimensions(ctx, geo, X, Y, w, h, line, label) {
   let used = [], color = '#aac5d5', seen = new Set();

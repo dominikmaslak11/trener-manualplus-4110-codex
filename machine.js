@@ -1,5 +1,6 @@
 'use strict';
 const Lathe = (() => {
+  const P = typeof require === 'function' ? require('./plus') : Plus;
   const G = typeof require === 'function' ? require('./geometry') : Geo;
   const {pt, line, points} = G, H = .0005, ix = z => Math.round(z / H),
                    clamp = (v, l, h) => Math.max(l, Math.min(v, h));
@@ -42,17 +43,53 @@ const Lathe = (() => {
       b,
       lo,
       n,
+      slots: [], revision: 0,
       chuck: k - l + b,
       out: new Float64Array(n).fill(x / 2),
       inside: new Float64Array(n).fill(i / 2)
     };
   }
+  // Przedziały promieni puste od czoła do Z. Zachowujemy osobno rdzeń i zewnętrzną tuleję.
+  function slot(m,z,lo,hi) {
+    if (z>m.k || hi<=lo) return;
+    const same=m.slots.find(s=>Math.abs(s.lo-lo)<1e-8 && Math.abs(s.hi-hi)<1e-8);
+    if(same){ same.z=Math.min(same.z,z); return }
+    const overlap=m.slots.find(s=>Math.abs(s.z-z)<1e-8 && s.hi>=lo-1e-8 && hi>=s.lo-1e-8);
+    if (overlap) { overlap.lo=Math.min(overlap.lo,lo); overlap.hi=Math.max(overlap.hi,hi) }
+    else m.slots.push({z,lo,hi});
+    if (m.slots.length>10000) throw Error('Za złożony profil rowków.');
+  }
+  function bands(m,j) {
+    if (j<0||j>=m.n||m.inside[j]>=m.out[j]) return [];
+    let list=[[m.inside[j],m.out[j]]];
+    for (const {z,lo,hi} of m.slots) {
+      if (j+m.lo<ix(z)) continue;
+      const next=[];
+      for (const [a,b] of list) {
+        if (b<=lo||a>=hi) next.push([a,b]);
+        else {
+          if (a<lo) next.push([a,lo]);
+          if (b>hi) next.push([hi,b]);
+        }
+      }
+      list=next;
+    }
+    return list;
+  }
   function measure(m, z) {
     let j = ix(z) - m.lo;
     if (j < 0 || j >= m.n || m.inside[j] >= m.out[j]) return {x: 0, i: 0};
+    if(m.slots?.length) {
+      const sections=bands(m,j);
+      return {x:2*(sections.at(-1)?.[1]||0),i:2*(sections[0]?.[0]||0),sections};
+    }
     return {x: 2 * m.out[j], i: m.inside[j] * 2};
   }
+  // Rysowanie i obliczenia tylko odczytują profil ostrza.
+  const blades = new WeakMap(), minima = new WeakMap();
   function blade(t) {
+    const key = [t.type, t.w, t.r, t.a, t.b].join('/'), saved = blades.get(t);
+    if (saved?.key === key) return saved.a;
     let R = t.r || 0, groove = t.type === 3, w = groove ? t.w : Math.max(8, 2 * R),
         ang = clamp(180 - t.a - t.b, 0.1, 89) * Math.PI / 180, u = R * (1 + Math.sin(ang)), s = Math.tan(ang);
     if (w <= 0 || R < 0 || R > w / 2 || w > 300 || !isFinite(s))
@@ -65,11 +102,70 @@ const Lathe = (() => {
           !groove && z > u    ? R * (1 - Math.cos(ang)) + (z - u) * s :
                                 R - Math.sqrt(Math.max(0, R * R - (z - R) ** 2));
     }
+    let low=0;
+    for (let j=1;j<a.length;j++) if (a[j]<a[low]) low=j;
+    minima.set(a,low);
+    blades.set(t, {key, a});
     return a;
+  }
+  // Zapamiętaj promienie w kolejności przejazdu. Z wynika z numeru próbki.
+  // Kolejne klatki symulacji używają okien tej samej tablicy.
+  class ProfilePath {
+    constructor(start, step, radii) {
+      this.start = start;
+      this.step = step;
+      this.radii = radii;
+      this.length = radii.length;
+    }
+    at(i) {
+      if (i < 0) i += this.length;
+      if (i >= 0 && i < this.length) return pt((this.start + i * this.step) * H, this.radii[i]);
+    }
+    slice(i, end) {
+      return new ProfilePath(this.start + i * this.step, this.step, this.radii.subarray(i, end));
+    }
+    *[Symbol.iterator]() {
+      for (let i = 0; i < this.length; i++) yield this.at(i);
+    }
+  }
+  // Na stałej średnicy minimum wypukłego ostrza wypada w jego najniższym
+  // punkcie lub na bliższym końcu dostępnego przedziału. Zachowujemy krok H.
+  function flatEnvelope(src,edge,plan) {
+    const low=minima.get(edge);
+    if (low===undefined) return null;
+    const runs=[];
+    for (let a=0,b;a<src.length;a=b) {
+      if (runs.length===16) return null;
+      const r=src[a];
+      b=a+1;
+      while (b<src.length && src[b]===r) b++;
+      if (r!==Infinity||plan) runs.push([a,b-1,r]);
+    }
+    const result=new Float64Array(src.length).fill(plan?-Infinity:Infinity);
+    for(const [a,b,r] of runs) {
+      const first=plan?Math.max(0,a-edge.length+1):a;
+      const last=plan?b:Math.min(src.length-1,b+edge.length-1);
+      const left=plan?a-low:a+low,right=plan?b-low:b+low;
+      const start=Math.min(last+1,Math.max(first,left)),end=Math.max(first-1,Math.min(last,right));
+      const sign=plan?-1:1;
+      for(let j=first;j<start;j++) {
+        const val=r+sign*edge[plan?a-j:j-a];
+        if (plan?val>result[j]:val<result[j]) result[j]=val;
+      }
+      const flat=r+sign*edge[low];
+      for(let j=start;j<=end;j++) if(plan?flat>result[j]:flat<result[j]) result[j]=flat;
+      for(let j=end+1;j<=last;j++) {
+        const val=r+sign*edge[plan?b-j:j-b];
+        if (plan?val>result[j]:val<result[j]) result[j]=val;
+      }
+    }
+    return result;
   }
   // Obwiednia przesuwanego ostrza. Dla wypukłego profilu indeks punktu
   // styku jest monotoniczny. Podział zakresów ogranicza liczbę porównań.
   function envelope(src, edge, plan) {
+    const flat=flatEnvelope(src,edge,plan);
+    if(flat) return flat;
     let result = new Float64Array(src.length), n = edge.length - 1;
     function search(l, h, a, b) {
       if (l > h) return;
@@ -94,7 +190,11 @@ const Lathe = (() => {
     function mark(j, r) {
       if (j >= 0 && j < array.length) array[j] = Math.min(array[j], sign * r + dr)
     }
-    let a = path[0];
+    if (path instanceof ProfilePath && shift === 0) {
+      for (let i = 0, j = path.start - lo; i < path.length; i++, j += path.step) mark(j, path.radii[i]);
+      return;
+    }
+    let a = path.at(0);
     for (let b of path) {
       let l = (a.z + shift) / H - lo, h = (b.z + shift) / H - lo;
       if (Math.abs(l - Math.round(l)) < 1e-8) l = Math.round(l);
@@ -120,12 +220,17 @@ const Lathe = (() => {
     return [a, b];
   }
   function expand(arr, amount, allowance) {
+    if (!amount) {
+      if (!allowance) return arr;
+      for (let j=0;j<arr.length;j++) arr[j]+=allowance;
+      return arr;
+    }
     // Naddatek osiowy po obu stronach wybrania.
-    let dst = new Float64Array(arr.length), queue = [], first = 0, k = 0;
+    let dst = new Float64Array(arr.length), queue = new Int32Array(arr.length), first = 0, end = 0, k = 0;
     for (let j = 0; j < arr.length; j++) {
       for (; k < arr.length && k <= j + amount; k++) {
-        while (queue.length > first && arr[queue.at(-1)] <= arr[k]) queue.pop();
-        queue.push(k);
+        while (end > first && arr[queue[end - 1]] <= arr[k]) end--;
+        queue[end++] = k;
       }
       while (queue[first] < j - amount) first++;
       dst[j] = arr[queue[first]] + allowance;
@@ -150,12 +255,17 @@ const Lathe = (() => {
     let moves = [], pos = start || pt(setup.cz, setup.cx / 2), kind = c.kind, inner = t.type === 5,
         sign = inner ? -1 : 1;
     function move(type, p, extra = {}) {
-      let path = Array.isArray(p) ? p : [pos, p];
-      if (path.some(p => !isFinite(p.r + p.z) || Math.abs(p.z) > 5000 || Math.abs(p.r) > 2000))
+      let path = Array.isArray(p) || p instanceof ProfilePath ? p : [pos, p];
+      const invalid = p => !isFinite(p.r + p.z) || Math.abs(p.z) > 5000 || Math.abs(p.r) > 2000;
+      if (path instanceof ProfilePath ?
+          invalid(path.at(0)) || invalid(path.at(-1)) || path.radii.some(r => !(Math.abs(r) <= 2000)) :
+          path.some(invalid))
         throw Error('Sprawdź współrzędne');
+      if (moves.length>=20000) throw Error('Przekroczono limit ruchów cyklu.');
       moves.push({type, path, t: t.t, ...extra});
       pos = path.at(-1);
     }
+    if (P.has(kind)) return P.plan(m,c,t,db,setup,start,Lathe,move,moves);
     let fast = p => move('rapid', p), cut = p => move('cut', p);
     let safe = Math.max(m.x / 2 + 2, (c.x || 0) / 2), front = Math.max(m.k + 2, c.z || 0);
     if (kind === 'change' || kind === 'rapid') {
@@ -260,19 +370,22 @@ const Lathe = (() => {
           }
         }
       }
-      let actual = [], forward = path[0].z < path.at(-1).z;
-      for (let i = a; i <= b; i++) actual.push(tip(forward ? i : b + a - i));
-      let first = actual[0], last = actual.at(-1);
+      const forward = path[0].z < path.at(-1).z, radii = route.slice(a, b + 1);
+      if (inner) for (let i = 0; i < radii.length; i++) radii[i] *= -1;
+      if (!forward) radii.reverse();
+      const actual = new ProfilePath(m.lo + (forward ? a : b), forward ? 1 : -1, radii);
+      let first = actual.at(0), last = actual.at(-1);
       fast(pt(first.z, clear));
       cut(first);
       // Oblicz resztki ze śladu ostrza przy nominalnych nastawach.
-      let trace = new Float64Array(m.n).fill(Infinity);
-      trace.set(route.subarray(a, b + 1), a);
+      // Resztki badamy wyłącznie w obrębie konturu.
+      const origin=Math.min(a,l), trace = new Float64Array(h-origin+1).fill(Infinity);
+      if (a<=h) trace.set(route.subarray(a,Math.min(h,b)+1),a-origin);
       let reach = envelope(trace, edge, false), waste = 0, where = 0;
       for (let j = l; j <= h; j++) {
         // Oddziel naturalny promień u nasady końcowego stopnia od resztek w wybraniu.
         if (j <= l + extra + ix(t.r) && Math.abs(ref[l + extra] - ref[l + extra + ix(t.r)]) < .0001) continue;
-        let v = Math.min(top, reach[j]) - ref[j];
+        let v = Math.min(top, reach[j-origin]) - ref[j];
         if (v > waste) {
           waste = v;
           where = z(j)
@@ -291,9 +404,13 @@ const Lathe = (() => {
     return { dz: s.zero + (t.lz - t.realZ) - t.dz, dr: t.lx - t.realX - t.dx / 2 }
   }
   function execute(m, mv, t, s) {
-    let {dz, dr} = shifts(t, s), {path, type} = mv, inner = t.type === 5, sign = inner ? -1 : 1;
+    let {dz, dr} = shifts(t, s), {path, type} = mv, inner = t.type === 5 || t.type === 7 || mv.bore, sign = inner ? -1 : 1;
     let min = Infinity, max = -Infinity, bottom = Infinity;
-    for (let p of path) {
+    if (path instanceof ProfilePath) {
+      min = Math.min(path.at(0).z, path.at(-1).z) + dz;
+      max = Math.max(path.at(0).z, path.at(-1).z) + dz;
+      for (let i = 0; i < path.length; i++) bottom = Math.min(bottom, path.radii[i] + dr);
+    } else for (let p of path) {
       min = Math.min(min, p.z + dz);
       max = Math.max(max, p.z + dz);
       bottom = Math.min(bottom, p.r + dr)
@@ -301,6 +418,8 @@ const Lathe = (() => {
     if (min <= m.chuck && bottom <= m.x / 2 + 12) throw Error('Kolizja z uchwytem');
     if (s.zone !== null && min < s.zone) throw Error('Przekroczona strefa ochronna Z');
     if (type === 'return') return;
+    if (type!=='rapid') m.revision++;
+    if (P.execute(m,mv,t,dz,dr,min,max,Lathe)) return;
     if (min > m.k + .001 || (!inner && bottom > m.x / 2 && type !== 'drill')) return;
     if (type === 'drill') {
       let slope = Math.tan(mv.angle * Math.PI / 360);
@@ -312,9 +431,10 @@ const Lathe = (() => {
     }
     if (type === 'thread') {
       let s = Math.tan((90 - t.b / 2) * Math.PI / 180);
-      for (let j = 0; j < m.n; j++) {
+      for (let j = Math.max(0,ix(min)-m.lo); j < m.n; j++) {
         let z = (m.lo + j) * H;
-        if (z < min || z > max) continue;
+        if (z > max) break;
+        if (z < min) continue;
         let d = Math.abs((z - max) / mv.pitch - Math.round((z - max) / mv.pitch)) * mv.pitch;
         let x = bottom - mv.depth + Math.max(0, d - mv.pitch / 16) * s;
         m.out[j] = Math.min(m.out[j], Math.max(0, x));
@@ -323,11 +443,38 @@ const Lathe = (() => {
     }
     let edge = blade(t), lo = ix(min), hi = Math.min(m.lo + m.n - 1, ix(max) + edge.length);
     if (hi < lo) return;
-    let arr = new Float64Array(hi - lo + 1).fill(Infinity);
-    raster(path, lo, arr, sign, dz, sign * dr);
-    let sweep = envelope(arr, edge, false);
-    for (let q = Math.max(0, m.lo - lo); q < sweep.length; q++) {
-      let j = q + lo - m.lo, r = sweep[q];
+    // Przy stałym Z wystarczy przesunąć ostrze do najgłębszego punktu.
+    // Przy prostym przejeździe po walcu odległość ostrza od materiału jest stała.
+    // Oblicz kontakt bez tworzenia dwóch tablic długości przejazdu i płytki.
+    if(type==='cut' && !path.radii && path.length===2 && path[0].r===path[1].r && min!==max) {
+      const first=Math.round((path[0].z+dz)/H-lo);
+      const left=Math.min(first,Math.ceil(min/H-lo-1e-8));
+      const right=Math.max(first,Math.floor(max/H-lo+1e-8));
+      const low=minima.get(edge),base=sign*path[0].r+sign*dr;
+      const end=Math.min(hi-lo,right+edge.length-1);
+      const out=m.out,inside=m.inside;
+      for(let q=Math.max(left,m.lo-lo);q<=end;q++) {
+        const j=q+lo-m.lo;
+        const r=base+edge[q-left<low?q-left:q-right>low?q-right:low];
+        if(inner) {
+          if (-r>inside[j]) inside[j]=-r;
+        } else if (r<out[j]) out[j]=r>0?r:0;
+      }
+      return;
+    }
+    let sweep, offset = 0, count = hi - lo + 1;
+    if (min === max) {
+      sweep = edge;
+      count = Math.min(count, edge.length);
+      offset = Infinity;
+      for (let p of path) offset = Math.min(offset, sign * p.r + sign * dr);
+    } else {
+      let arr = new Float64Array(count).fill(Infinity);
+      raster(path, lo, arr, sign, dz, sign * dr);
+      sweep = envelope(arr, edge, false);
+    }
+    for (let q = Math.max(0, m.lo - lo); q < count; q++) {
+      let j = q + lo - m.lo, r = sweep[q] + offset;
       if (type === 'rapid') {
         if (m.out[j] > m.inside[j] && r < (inner ? -m.inside[j] : m.out[j]) - .0001)
           throw Error('Kolizja biegiem szybkim przy Z ' + ((lo + q) * H).toFixed(3));
@@ -362,7 +509,7 @@ const Lathe = (() => {
     defaults,
     rpm,
     stock,
-    measure,
+    measure,slot,bands,
     blade,
     envelope,
     contour,

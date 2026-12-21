@@ -1,5 +1,5 @@
 'use strict';
-const courses = [];
+let courses = [];
 function course(name, page, build, prepare) {
   let steps = [];
   function seq(page, why, ...keys) {
@@ -238,7 +238,38 @@ course('Pomiar T6, T8 i T10', '5.10–5.18', q => {
   }
 }, d => Object.assign(d.setup, {x: 58, z: 0}));
 let sharp = false, learnIdx = 0, guideBack = 'learn', taskBack = 'learn';
+function assignments() { return Examples.concat(homeData.tasks || []) }
+let hintStep = -1;
+function hintsFor(e) {
+  const hints = ['Wybierz wolny program C w Nauczeniu. Dodaj pręt Ø'+e.x+' × '+e.l+
+      ' mm. Wpisz K0, I0, B'+e.b+'.'];
+  e.items.forEach((v,i)=>{
+    const start=i ? e.items[i-1] : null;
+    if (start && start.z===v.z && start.x===v.x) return;
+    if (v.z===-e.l && start?.x===e.x && v.x===e.x) {
+      hints.push('Ostatni walec Ø'+e.x+' pozostaje w chwycie. Zakończ tor przed szczękami.'); return;
+    }
+    hints.push((!i?'Początek':v.k==='A'?'Łuk G'+v.g+' R'+v.r:'Linia')+' · X'+v.x+' Z'+v.z+
+        (start?' · długość osiowa '+ +(start.z-v.z).toFixed(4)+' mm':' · wpisz średnicę.'));
+  });
+  if (e.thread) hints.push('Po wykonaniu walca sprawdź wybieg i gwint M'+e.thread.x+
+      ' × '+e.thread.f+' do Z'+e.thread.z2+'. W modelu ustaw początek na całkowitej wielokrotności skoku.');
+  hints.push('Sprawdź narzędzia i wykonaj Grafikę całego programu. Wróć do tego zadania i wybierz Oceń.');
+  return hints;
+}
 function taskText(e) {
+  if (e.b != null) {
+    if (hintStep>=0) {
+      const steps=hintsFor(e);
+      return '<h2>Krok '+(hintStep+1)+' z '+steps.length+'</h2>'+esc(steps[hintStep])+
+        '<p>To wskazówka do ćwiczenia. Użyj klawiszy pod ekranem.</p>';
+    }
+    const thread=e.thread?'Gwint zewn. M'+e.thread.x+' × '+e.thread.f+' do Z'+e.thread.z2+'<br>':'';
+    return '<b>Pręt Ø'+e.x+' × '+e.l+' · K0 · B'+e.b+'</b><br>'+thread+
+      e.items.map((v,i)=> (v.k==='A'?'G'+v.g+' R'+v.r:i?'Linia':'Start')+
+        ' · Ø'+v.x+' Z'+v.z).join('<br>')+
+      '<p>Oś Z od prawego czoła. Wymiary obejmują chwyt. Tor kończ przed szczękami.</p>';
+  }
   return '<b>Pręt Ø' + e.x + ' × ' + e.l + ' · czoło +1</b><br>' +
       e.items
           .map(v => {
@@ -278,25 +309,32 @@ function drawTraining() {
     soft(key('Rysunek', 'task'), key('Nauczenie', 'teach'), key('DIN', 'din'), key('Oceń', 'grade'),
         task === 0 ? key(sharp ? 'Ostry kąt' : 'Stopień R0,4', 'shoulder', sharp) : null, null,
         key('Lista zadań', 'tasks'), key('Powrót', 'back'));
-    let e = Examples[task];
+    const tasks=assignments(), e=tasks[task];
+    if (view==='task' && task>=Examples.length) {
+      const hints=hintsFor(e);
+      keys[0]=key('Wymiary','dimensions',hintStep<0);
+      keys[4]=hintStep>0?key('Poprzedni','hintPrev'):null;
+      keys[5]=hintStep<hints.length-1 ? key(hintStep<0?'Podpowiedzi':'Dalej','hintNext') : null;
+    }
     return (view === 'tasks' ?
                    pane('Zadania samodzielne',
                        scroll(
-                           Examples.map((v, i) => row('assignment' + i, i + 1, v.title, v.page, task === i))
+                           tasks.map((v, i) => row('assignment' + i, i + 1, v.title, v.page || 'Z pliku', task === i))
                                .join('') +
                            data(
                                'Wybierz rysunek i zaprogramuj detal. Uruchom Grafikę całego programu, potem wróć tutaj i wybierz „Oceń”. Porównanie dotyczy ostatniego modelu.'))) :
-                   plotPane(e.title, {geo: G.solve(e.items), detail: true})) +
+                   plotPane(esc(e.title), {geo: G.solve(e.items), detail: true, drawing:e})) +
         pane('Wymiary · X jako Ø', data(taskText(e)), 'mm', true);
   }
   if (view === 'guide') {
-    soft(key('Cykle', 'guide0'), key('Wzory', 'guide1'), key('DIN', 'guide2'), null, null, null, null,
+    soft(key('Cykle', 'guide0'), key('Wzory', 'guide1'), key('DIN', 'guide2'), key('4110 ↔ 620','guide3'), null, null, null,
         key('Powrót', 'back'));
-    return pane('Ściąga · ' + ['Cykle', 'Wzory', 'DIN ćwiczeniowy'][book], data([
+    return pane('Ściąga · ' + ['Cykle', 'Wzory', 'DIN ćwiczeniowy','4110 ↔ 620'][book], data([
       '<h2>ICP · kolejność</h2>Dodaj cykl → 4 → 1 wzdłuż lub 2 plan. Rowek ICP wybierzesz przez 5 → 4. Podaj N i otwórz Edytuj ICP.<p>X, Z · punkt startu. P · dosuw na promień lub odstęp rowków. I, K · naddatki X i Z. N · numer konturu. T · narzędzie. S · prędkość. F · posuw na obrót. Q0 · najazd po skosie, Q1 · X przed Z, Q2 · Z przed X.</p>W edytorze 5 otwiera formy. B oznacza wielkość fazy lub promień. Podcięcie DIN 76 przy skoku 1,5 w ćwiczeniu M16 ma dno Ø13,7.',
       '<h2>Prędkość i posuw</h2><code>n = min(D, 1000 · v / (π · d))  [obr/min]\nv = π · d · n / 1000  [m/min]\nvf = f · n  [mm/min]\nΔX = 2 · P</code><p>D to limit obrotów. Dla 200 m/min i Ø60 obroty wyniosą 1061 obr/min przy limicie 2000. F dla gwintu jest skokiem w mm/obr.</p><p>Ø za duża o 0,2 → dodaj DX +0,2. Sprawdź wymiar po ponownym przejściu.</p>',
       '<p>Składnia ćwiczeniowa wg 620. Niepotwierdzona dla 4110. Środek I, K w wartościach bezwzględnych. Bloki NS i NE obejmują początek i koniec konturu.</p>' +
-          Object.entries(DIN.hints).map(([k, v]) => '<p><b>G' + k + '</b> · ' + v + '</p>').join('')
+          Object.entries(DIN.hints).map(([k, v]) => '<p><b>G' + k + '</b> · ' + v + '</p>').join(''),
+      differences
     ][book]));
   }
   let [q, a, v, why] = quizData[quiz];
@@ -312,6 +350,9 @@ function trainingAction(id) {
     learnIdx = +id.slice(6);
     return
   }
+  if (id==='hintNext' || id==='hintPrev') { hintStep+=id==='hintNext'?1:-1; return }
+  if (id==='dimensions') { hintStep=-1; return }
+  if (['task','tasks'].includes(id) || id.startsWith('assignment')) hintStep=-1;
   if (id.startsWith('assignment')) {
     task = +id.slice(10);
     view = 'task';
@@ -333,9 +374,9 @@ function trainingAction(id) {
       if (id === 'enter')
         view = 'task';
       else
-        task = (task + 3 + n) % 3
+        task = (task + assignments().length + n) % assignments().length
     }
-    if (view === 'guide') book = (book + 3 + n) % 3;
+    if (view === 'guide') book = (book + 4 + n) % 4;
     if (view === 'quiz') answer = (answer + 3 + n) % 3;
     return;
   }
@@ -343,6 +384,7 @@ function trainingAction(id) {
     case 'begin':
     case 'restart': {
       let saved = id === 'begin' ? homeData.progress[learnIdx] || 0 : 0;
+      window.trenerWorkshop?.park();
       goHome();
       D = fresh();
       model = M.stock();
@@ -397,6 +439,7 @@ function trainingAction(id) {
       model = M.stock();
       idx = 0;
       block = false;
+      window.trenerWorkshop?.restore();
       view = 'learn';
       break;
     case 'tasks':
@@ -411,7 +454,7 @@ function trainingAction(id) {
       say(sharp ? 'Z−70 · porównanie z ostrym narożem' : 'Z−70 · uwzględnij promień T6');
       break;
     case 'grade':
-      say(grade(model, task, sharp));
+      say(grade(model, task<Examples.length?task:assignments()[task], sharp));
       break;
     case 'guide':
       pause();
@@ -421,6 +464,7 @@ function trainingAction(id) {
       break;
     case 'guide0':
     case 'guide1':
+    case 'guide3':
     case 'guide2':
       book = +id.at(-1);
       break;
@@ -445,13 +489,14 @@ function trainingAction(id) {
 }
 function drawCoach() {
   if (!lesson) {
-    $('coach').innerHTML =
-        '<article><strong>Trener MANUALplus 4110</strong><small>Nie przenoś programów na maszynę bez sprawdzenia. Nazwy klawiszy są przybliżone.</small></article>' +
-        btn('guide', 'Ściąga', 'exit') + btn('learn', 'Lekcje →');
+    buttons('coach',
+        '<article><strong>Trener MANUALplus '+machineId+'</strong><small>Wyłącznie do nauki. Sprawdź program niezależnie.</small></article>' +
+        (window.trenerWorkshop?.canResume()?btn('resumeDraft','Wznów wpis','exit'):'') +
+        btn('switchLathe','Tokarka ⇄','exit') + (view==='home' ? btn('files','Pliki','exit') : '') + btn('guide', 'Ściąga', 'exit') + btn('learn', 'Lekcje →'));
     return;
   }
   let e = lesson.steps[lesson.at], id = e?.id;
-  let all = [...document.querySelectorAll('button')].filter(v => v.dataset.id === id);
+  let all = [...document.querySelectorAll('#panel button[data-id]')].filter(v => v.dataset.id === id);
   let b = all.at(-1);
   if (id === 'store' || id === 'home') b = all.find(v => v.closest('#keys')) || b;
   if (id === 'clear') b = all.find(v => v.closest('#keys')) || b;
@@ -473,13 +518,13 @@ function drawCoach() {
   if (id === 'nextSol') text = 'Pokaż drugie rozwiązanie';
   if (id === 'enter') text = 'Enter · potwierdź';
   if (id === 'store') text = 'Store · zakończ wpis';
-  $('coach').innerHTML = '<article>' +
+  buttons('coach','<article>' +
       (e ? '<strong><b>' + (lesson.at + 1) + '/' + lesson.steps.length + '</b>  ' + esc(text) +
                   '</strong><small>' + esc(e.page) + ' · ' + esc(e.why) + '</small>' :
            '<strong>Ukończono · ' + lesson.name +
                   '</strong><small>Wynik zapisano. Wróć do listy lekcji.</small>') +
       '</article>' +
       (e ? btn('show', 'Pokaż mi') :
-           ([5, 6, 7, 10, 11].includes(lesson.id) ? btn('keepLesson', 'Zachowaj kopię') : '')) +
-      btn('exitLesson', 'Zakończ', 'exit');
+           (on620() || [5, 6, 7, 10, 11].includes(lesson.id) ? btn('keepLesson', 'Zachowaj kopię') : '')) +
+      btn('switchLathe','Tokarka ⇄','exit') + btn('exitLesson', 'Zakończ', 'exit'));
 }

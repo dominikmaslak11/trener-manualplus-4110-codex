@@ -19,4 +19,6 @@
 ✓ Cykl rowkowania i krok planowania
 ✓ Narzędzie do rowków szersze niż wybranie
 ✓ Plan i obróbka wewnętrzna po wierceniu
-Testy zakończone · 17
+✓ Pamięć ostrza uwzględnia zmianę kąta, szerokości i promienia
+✓ Tor profilu i jego fragmenty dają taki sam przekrój jak jawne punkty
+Testy zakończone · 19

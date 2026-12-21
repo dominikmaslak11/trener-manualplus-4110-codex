@@ -208,6 +208,6 @@ const Geo = (() => {
     }
     return a;
   }
-  return {pt, line, arc, radiusArc, at, dir, left, dist, add, sub, points, solve, exists, unit, dot};
+  return {corner, pt, line, arc, radiusArc, at, dir, left, dist, add, sub, points, solve, exists, unit, dot};
 })();
 if (typeof module !== 'undefined') module.exports = Geo;
